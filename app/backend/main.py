@@ -30,6 +30,21 @@ class HealthResponse(BaseModel):
     version: str
 
 
+def format_chat_error_message(error: Exception) -> tuple[int, str]:
+    detail = str(error)
+    lowered = detail.lower()
+
+    if "content management policy" in lowered or "response was filtered" in lowered:
+        return (
+            422,
+            "Azure OpenAI blocked the generated prompt for this request during answer synthesis. "
+            "This usually means the combined instructions plus retrieved knowledge-base content triggered content filtering, not that your question was invalid. "
+            "Try narrowing the request to one attribute at a time, such as battery life, display, price, or connectivity.",
+        )
+
+    return 500, detail
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler."""
@@ -79,7 +94,8 @@ async def chat(request: ChatRequest):
             sources=sources,
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        status_code, detail = format_chat_error_message(e)
+        raise HTTPException(status_code=status_code, detail=detail)
 
 
 @app.get("/agents")

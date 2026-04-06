@@ -21,6 +21,16 @@ interface Message {
   sources?: SourceInfo[];
 }
 
+interface ChatSuccessResponse {
+  message: string;
+  agent: string;
+  sources?: SourceInfo[];
+}
+
+interface ChatErrorResponse {
+  detail?: string;
+}
+
 type WorkflowStep = "idle" | "routing" | "hr" | "marketing" | "products" | "complete";
 
 // Strongly type the node IDs used in the canvas/status logic.
@@ -150,6 +160,26 @@ const predefinedQuestions = [
   { text: "What features does the Smart Fitness Watch have?", agent: "Products" },
 ];
 
+const getErrorMessage = (payload: unknown): string => {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const detail = (payload as ChatErrorResponse).detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return detail;
+    }
+  }
+
+  return "Sorry, there was an error processing your request.";
+};
+
+const isChatSuccessResponse = (payload: unknown): payload is ChatSuccessResponse => {
+  return Boolean(
+    payload &&
+      typeof payload === "object" &&
+      typeof (payload as ChatSuccessResponse).message === "string" &&
+      typeof (payload as ChatSuccessResponse).agent === "string"
+  );
+};
+
 function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -212,7 +242,17 @@ function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text }),
       });
-      const data = await response.json();
+
+      const data: unknown = await response.json();
+
+      if (!response.ok) {
+        const errorMessage = getErrorMessage(data);
+        throw new Error(errorMessage);
+      }
+
+      if (!isChatSuccessResponse(data)) {
+        throw new Error("Backend returned an unexpected response shape.");
+      }
 
       // Set workflow step based on agent
       const agentType = data.agent?.replace("-agent", "") || "hr";
@@ -231,7 +271,7 @@ function App() {
       );
 
       // Log retrieved documents
-      const sources = data.sources as SourceInfo[];
+      const sources = Array.isArray(data.sources) ? data.sources : [];
       if (sources && sources.length > 0) {
         const docNames = sources
           .map((s: SourceInfo) => s.title || s.filepath || "document")
@@ -245,7 +285,7 @@ function App() {
         role: "assistant",
         content: data.message,
         agent: data.agent,
-        sources: data.sources,
+        sources,
       };
       setMessages((prev) => [...prev, assistantMessage]);
 
@@ -253,6 +293,10 @@ function App() {
       setTimeout(() => setWorkflowStep("complete"), 500);
     } catch (error) {
       console.error("Error:", error);
+      addLog(
+        "response",
+        error instanceof Error ? `Request failed: ${error.message}` : "Request failed."
+      );
       setMessages((prev) => [
         ...prev,
         { role: "assistant", content: "Sorry, there was an error processing your request." },

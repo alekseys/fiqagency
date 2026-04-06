@@ -65,3 +65,61 @@ api_call() {
     done
     return 1
 }
+
+# Initialize search-related environment variables from azd/azure state when missing.
+init_search_context() {
+    local resource_group="${RESOURCE_GROUP:-${AZURE_RESOURCE_GROUP:-${RG_NAME:-}}}"
+    local subscription_id="${SUBSCRIPTION_ID:-${AZURE_SUBSCRIPTION_ID:-}}"
+
+    if [ -z "$resource_group" ]; then
+        resource_group=$(az group list --query "[?contains(name,'fiq')].name | [0]" -o tsv 2>/dev/null || true)
+    fi
+    if [ -z "$resource_group" ]; then
+        log_error "Unable to determine resource group for search setup."
+        return 1
+    fi
+
+    if [ -n "$subscription_id" ]; then
+        az account set --subscription "$subscription_id" >/dev/null 2>&1 || true
+    fi
+
+    if [ -z "$SEARCH_SERVICE" ]; then
+        SEARCH_SERVICE="${AZURE_SEARCH_SERVICE:-$(az search service list -g "$resource_group" --query "[0].name" -o tsv 2>/dev/null || true)}"
+    fi
+    if [ -z "$SEARCH_ENDPOINT" ] && [ -n "$SEARCH_SERVICE" ]; then
+        SEARCH_ENDPOINT="https://${SEARCH_SERVICE}.search.windows.net"
+    fi
+    if [ -z "$SEARCH_KEY" ] && [ -n "$SEARCH_SERVICE" ]; then
+        SEARCH_KEY=$(az search admin-key show -g "$resource_group" --service-name "$SEARCH_SERVICE" --query primaryKey -o tsv 2>/dev/null || true)
+    fi
+
+    if [ -z "$STORAGE_ACCOUNT" ]; then
+        STORAGE_ACCOUNT="${AZURE_STORAGE_ACCOUNT:-$(az storage account list -g "$resource_group" --query "[0].name" -o tsv 2>/dev/null || true)}"
+    fi
+
+    if [ -z "$OPENAI_ENDPOINT" ]; then
+        OPENAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
+    fi
+    if [ -z "$OPENAI_ENDPOINT" ]; then
+        OPENAI_ENDPOINT=$(az cognitiveservices account list -g "$resource_group" --query "[?kind=='OpenAI'].properties.endpoint | [0]" -o tsv 2>/dev/null || true)
+    fi
+    if [ -z "$OPENAI_CHAT_DEPLOYMENT" ]; then
+        OPENAI_CHAT_DEPLOYMENT="${AZURE_OPENAI_CHAT_DEPLOYMENT:-}"
+    fi
+
+    export RESOURCE_GROUP="$resource_group"
+    export SUBSCRIPTION_ID="$subscription_id"
+    export SEARCH_SERVICE
+    export SEARCH_ENDPOINT
+    export SEARCH_KEY
+    export STORAGE_ACCOUNT
+    export OPENAI_ENDPOINT
+    export OPENAI_CHAT_DEPLOYMENT
+
+    if [ -z "$SEARCH_ENDPOINT" ] || [ -z "$SEARCH_KEY" ]; then
+        log_error "Unable to initialize SEARCH_ENDPOINT/SEARCH_KEY for search setup."
+        return 1
+    fi
+
+    return 0
+}

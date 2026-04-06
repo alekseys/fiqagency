@@ -20,6 +20,11 @@ log_step "Creating Knowledge Sources"
 
 API_VERSION="2025-11-01-preview"
 
+if ! init_search_context; then
+    log_warn "Skipping knowledge source creation because search context could not be initialized."
+    exit 0
+fi
+
 # Create knowledge source
 create_ks() {
     local name=$1
@@ -27,7 +32,7 @@ create_ks() {
     
     log_info "Creating knowledge source: $name"
     
-    HTTP_CODE=$(curl -s -o /tmp/ks_response.json -w "%{http_code}" \
+    HTTP_CODE=$(curl --max-time 60 -s -o /tmp/ks_response.json -w "%{http_code}" \
         -X PUT "${SEARCH_ENDPOINT}/knowledgesources/${name}?api-version=${API_VERSION}" \
         -H "api-key: ${SEARCH_KEY}" \
         -H "Content-Type: application/json" \
@@ -93,11 +98,13 @@ create_ks "ks-hr-web" '{
     "kind": "web",
     "description": "Remote HR resources from trusted web sources",
     "webParameters": {
-        "allowedDomains": [
-            {"address": "https://www.shrm.org", "includeSubpages": true},
-            {"address": "https://www.dol.gov", "includeSubpages": true},
-            {"address": "https://www.eeoc.gov", "includeSubpages": true}
-        ]
+        "domains": {
+            "allowedDomains": [
+                {"address": "https://www.shrm.org", "includeSubpages": true},
+                {"address": "https://www.dol.gov", "includeSubpages": true},
+                {"address": "https://www.eeoc.gov", "includeSubpages": true}
+            ]
+        }
     }
 }'
 
@@ -106,11 +113,13 @@ create_ks "ks-marketing-web" '{
     "kind": "web",
     "description": "Remote marketing resources from trusted web sources",
     "webParameters": {
-        "allowedDomains": [
-            {"address": "https://blog.hubspot.com", "includeSubpages": true},
-            {"address": "https://neilpatel.com", "includeSubpages": true},
-            {"address": "https://contentmarketinginstitute.com", "includeSubpages": true}
-        ]
+        "domains": {
+            "allowedDomains": [
+                {"address": "https://blog.hubspot.com", "includeSubpages": true},
+                {"address": "https://neilpatel.com", "includeSubpages": true},
+                {"address": "https://contentmarketinginstitute.com", "includeSubpages": true}
+            ]
+        }
     }
 }'
 

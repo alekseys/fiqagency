@@ -2,22 +2,29 @@
 
 import asyncio
 import os
-from azure.identity.aio import DefaultAzureCredential
+from dotenv import load_dotenv
 
 from agent_framework import Agent, Message, Content
-from agent_framework.azure import AzureAIAgentClient, AzureAISearchContextProvider
+from agent_framework.azure import AzureAISearchContextProvider
+from agent_framework_openai import OpenAIChatClient
 
-SEARCH_ENDPOINT = os.getenv(
-    "AZURE_SEARCH_ENDPOINT",
-    "https://srch-fiq-maf-demo.search.windows.net"
-)
+try:
+    from agents.auth import create_credential
+except ModuleNotFoundError:
+    from auth import create_credential
 
-SEARCH_ENDPOINT = os.getenv("AZURE_SEARCH_ENDPOINT", "https://srch-g5mlw6gto4s6i.search.windows.net")
-PROJECT_ENDPOINT = os.getenv(
-    "AZURE_AI_PROJECT_ENDPOINT",
-    "https://jusamano-2099-resource.services.ai.azure.com/api/projects/jusamano-2099",
-)
-MODEL = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1")
+# Load environment variables from .azure/config/.env if available
+load_dotenv('./.azure/fiqagents/.env', override=True)
+
+# Construct endpoints from environment variables
+SEARCH_SERVICE = os.getenv("AZURE_SEARCH_SERVICE")
+if SEARCH_SERVICE:
+    SEARCH_ENDPOINT = f"https://{SEARCH_SERVICE}.search.windows.net"
+else:
+    SEARCH_ENDPOINT = os.getenv("AZURE_SEARCH_ENDPOINT")
+
+OPENAI_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
+MODEL = os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-4o")
 
 PRODUCTS_INSTRUCTIONS = """You are a Products Specialist Agent for Zava Corporation.
 Answer questions about products, catalog, specifications, and pricing using the knowledge base.
@@ -27,24 +34,24 @@ Be specific and cite sources when possible."""
 async def run_products_agent(query: str) -> str:
     """Run the Products agent with a query."""
 
-    async with DefaultAzureCredential() as credential:
-        async with (
-            AzureAIAgentClient(
-                project_endpoint=PROJECT_ENDPOINT,
-                model_deployment_name=MODEL,
-                credential=credential,
-            ) as client,
-            AzureAISearchContextProvider(
-                endpoint=SEARCH_ENDPOINT,
-                knowledge_base_name="kb3-products",
-                credential=credential,
-                mode="agentic",
-                knowledge_base_output_mode="answer_synthesis",
-            ) as kb_context,
-        ):
+    async with create_credential() as credential:
+        # Use Azure OpenAI directly
+        client = OpenAIChatClient(
+            azure_endpoint=OPENAI_ENDPOINT,
+            credential=credential,
+            model=MODEL
+        )
+
+        async with AzureAISearchContextProvider(
+            endpoint=SEARCH_ENDPOINT,
+            knowledge_base_name="kb3-products",
+            credential=credential,
+            mode="agentic",
+            knowledge_base_output_mode="answer_synthesis",
+        ) as kb_context:
             agent = Agent(
                 client=client,
-                context_provider=kb_context,
+                context_providers=[kb_context],
                 instructions=PRODUCTS_INSTRUCTIONS,
             )
 

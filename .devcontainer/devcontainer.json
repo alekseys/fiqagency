@@ -1,6 +1,6 @@
 {
     "name": "FoundryIQ and Agent Framework Demo",
-    "image": "mcr.microsoft.com/devcontainers/python:3.13-bookworm",
+    "image": "python:3.13-bookworm",
     "features": {
         "ghcr.io/devcontainers/features/node:1": {
             "version": "22",
@@ -28,7 +28,7 @@
         5173
     ],
     "postCreateCommand": "pip install -r requirements-dev.txt && cd app/frontend && npm install",
-    "remoteUser": "vscode",
+    "remoteUser": "root",
     "hostRequirements": {
         "memory": "8gb"
     }

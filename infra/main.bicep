@@ -23,6 +23,15 @@ param location string
 })
 param openAiLocation string
 
+@description('Location for the Azure AI Search resource. Defaults to the primary location.')
+@allowed(['australiaeast', 'brazilsouth', 'canadaeast', 'eastus', 'eastus2', 'francecentral', 'germanywestcentral', 'japaneast', 'koreacentral', 'northcentralus', 'norwayeast', 'polandcentral', 'southafricanorth', 'southcentralus', 'southindia', 'swedencentral', 'switzerlandnorth', 'uksouth', 'westeurope', 'westus', 'westus3'])
+@metadata({
+  azd: {
+    type: 'location'
+  }
+})
+param searchLocation string = location
+
 @description('Name of the chat GPT model deployment')
 param chatGptModelName string = 'gpt-4o'
 
@@ -111,7 +120,7 @@ module searchService 'core/search/search-services.bicep' = {
   scope: rg
   params: {
     name: '${abbrs.srch}${resourceToken}'
-    location: location
+    location: searchLocation
     tags: tags
     sku: {
       name: 'standard'  // Required for FoundryIQ agentic retrieval
@@ -141,13 +150,17 @@ module storage 'core/storage/storage-account.bicep' = {
   }
 }
 
-// Container Apps Environment
-module containerAppsEnvironment 'core/host/container-apps-environment.bicep' = {
-  name: 'container-apps-environment'
+// Azure AI Foundry Hub and Project (for FoundryIQ Knowledge Bases)
+module aiEnvironment 'core/ai/ai-environment.bicep' = if (useAIFoundry) {
+  name: 'ai-environment'
   scope: rg
   params: {
-    name: '${abbrs.cae}${resourceToken}'
     location: location
+    hubName: 'aihub-${resourceToken}'
+    projectName: 'aiproj-${resourceToken}'
+    storageAccountId: storage.outputs.id
+    searchServiceName: searchService.outputs.name
+    searchConnectionName: 'search-connection'
     tags: tags
   }
 }
@@ -163,6 +176,27 @@ module containerRegistry 'core/host/container-registry.bicep' = {
   }
 }
 
+// Container Apps Environment
+module containerAppsEnvironment 'core/host/container-apps-environment.bicep' = {
+  name: 'container-apps-environment'
+  scope: rg
+  params: {
+    name: '${abbrs.cae}${resourceToken}'
+    location: location
+    tags: tags
+  }
+}
+
+// User-assigned identity for Container App to authenticate against ACR
+module backendIdentity 'core/security/aca-identity.bicep' = {
+  name: 'backend-identity'
+  scope: rg
+  params: {
+    identityName: 'uai-backend-${resourceToken}'
+    location: location
+  }
+}
+
 // Backend API
 module backend 'core/host/container-app.bicep' = {
   name: 'backend'
@@ -173,8 +207,9 @@ module backend 'core/host/container-app.bicep' = {
     tags: union(tags, { 'azd-service-name': 'backend' })
     containerAppsEnvironmentName: containerAppsEnvironment.outputs.name
     containerRegistryName: containerRegistry.outputs.name
-    identityType: 'SystemAssigned'
+    identityName: 'uai-backend-${resourceToken}'
     env: [
+      { name: 'AZURE_CLIENT_ID', value: backendIdentity.outputs.clientId }
       { name: 'AZURE_OPENAI_ENDPOINT', value: openAi.outputs.endpoint }
       { name: 'AZURE_OPENAI_CHAT_DEPLOYMENT', value: chatGptModelName }
       { name: 'AZURE_OPENAI_EMBEDDING_DEPLOYMENT', value: embeddingModelName }
@@ -340,4 +375,7 @@ output AZURE_OPENAI_CHAT_DEPLOYMENT string = chatGptModelName
 output AZURE_OPENAI_EMBEDDING_DEPLOYMENT string = embeddingModelName
 output AZURE_SEARCH_SERVICE string = searchService.outputs.name
 output AZURE_STORAGE_ACCOUNT string = storage.outputs.name
+output AZURE_CONTAINER_REGISTRY_ENDPOINT string = containerRegistry.outputs.loginServer
 output BACKEND_URI string = backend.outputs.uri
+output AZURE_AI_PROJECT_ENDPOINT string = useAIFoundry ? aiEnvironment.outputs.projectDiscoveryUrl : ''
+output AZURE_AI_HUB_NAME string = useAIFoundry ? aiEnvironment.outputs.hubName : ''

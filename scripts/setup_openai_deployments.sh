@@ -41,8 +41,32 @@ FOUNDRY_HUB_NAME=$(az resource list \
     --query "[?kind=='AIServices'].name | [0]" -o tsv 2>/dev/null)
 
 if [ -z "${FOUNDRY_HUB_NAME}" ]; then
-    echo "❌ Azure AI Foundry Hub not found in resource group ${RESOURCE_GROUP}"
-    exit 1
+    echo "⚠️ Azure AI Foundry Hub not found. Falling back to Azure OpenAI account check."
+
+    OPENAI_ACCOUNT_NAME=$(az resource list \
+        --resource-group "${RESOURCE_GROUP}" \
+        --resource-type "Microsoft.CognitiveServices/accounts" \
+        --query "[?kind=='OpenAI'].name | [0]" -o tsv 2>/dev/null)
+
+    if [ -z "${OPENAI_ACCOUNT_NAME}" ]; then
+        echo "⚠️ No Azure OpenAI account found either. Skipping model deployment setup."
+        exit 0
+    fi
+
+    echo "   Found Azure OpenAI account: ${OPENAI_ACCOUNT_NAME}"
+    EXISTING_OPENAI_DEPLOYMENT=$(az cognitiveservices account deployment list \
+        --resource-group "${RESOURCE_GROUP}" \
+        --name "${OPENAI_ACCOUNT_NAME}" \
+        --query "[?name=='${MODEL_NAME}'].name | [0]" -o tsv 2>/dev/null || echo "")
+
+    if [ -n "${EXISTING_OPENAI_DEPLOYMENT}" ]; then
+        echo "   ✓ Deployment '${MODEL_NAME}' already exists on Azure OpenAI account"
+    else
+        echo "⚠️ Deployment '${MODEL_NAME}' not found on Azure OpenAI account."
+        echo "   Skipping because this script only auto-creates deployments for Foundry Hub resources."
+    fi
+
+    exit 0
 fi
 echo "   Found Hub: ${FOUNDRY_HUB_NAME}"
 

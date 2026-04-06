@@ -13,6 +13,11 @@ log_step "Creating Search Indexes"
 
 API_VERSION="2024-07-01"
 
+if ! init_search_context; then
+    log_warn "Skipping index creation because search context could not be initialized."
+    exit 0
+fi
+
 # Create index with semantic config
 create_index() {
     local name=$1

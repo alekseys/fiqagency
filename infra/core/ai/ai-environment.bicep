@@ -44,3 +44,5 @@ module project './project.bicep' = {
 
 
 output projectName string = project.outputs.name
+output projectDiscoveryUrl string = project.outputs.discoveryUrl
+output hubName string = hub.outputs.name

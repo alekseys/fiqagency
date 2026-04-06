@@ -13,6 +13,11 @@ log_step "Uploading Sample Data to Indexes"
 
 API_VERSION="2024-07-01"
 
+if ! init_search_context; then
+    log_warn "Skipping sample data upload because search context could not be initialized."
+    exit 0
+fi
+
 # Upload documents to index
 upload_docs() {
     local index=$1
