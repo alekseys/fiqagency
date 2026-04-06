@@ -9,9 +9,24 @@ const formatMarkdown = (text: string): string => {
 
 interface SourceInfo {
   kb: string;
+  kbLabel?: string;
   title?: string;
   filepath?: string;
   url?: string;
+  documentId?: string;
+  chunkId?: string;
+  sourceSummary?: string;
+  knowledgeSource?: string;
+  sourceLabel?: string;
+  sourceLabels?: string[];
+  knowledgeSources?: string[];
+  sourceType?: string;
+  sourceTypes?: string[];
+  indexName?: string;
+  indexNames?: string[];
+  snippet?: string;
+  category?: string;
+  fallback?: boolean;
 }
 
 interface Message {
@@ -171,6 +186,30 @@ const getErrorMessage = (payload: unknown): string => {
   return "Sorry, there was an error processing your request.";
 };
 
+const isViteDev = (): boolean => {
+  return window.location.port === "5173";
+};
+
+const getUnavailableBackendMessage = (): string => {
+  if (isViteDev()) {
+    return "The Vite dev server is running, but the local backend is not reachable on http://127.0.0.1:8000. Start the backend app and try again.";
+  }
+
+  return "The backend service is currently unavailable. Please try again.";
+};
+
+const parseJsonPayload = (responseText: string): unknown => {
+  if (!responseText.trim()) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(responseText) as unknown;
+  } catch {
+    return responseText;
+  }
+};
+
 const isChatSuccessResponse = (payload: unknown): payload is ChatSuccessResponse => {
   return Boolean(
     payload &&
@@ -178,6 +217,111 @@ const isChatSuccessResponse = (payload: unknown): payload is ChatSuccessResponse
       typeof (payload as ChatSuccessResponse).message === "string" &&
       typeof (payload as ChatSuccessResponse).agent === "string"
   );
+};
+
+const formatSourceType = (source: SourceInfo): string => {
+  if (source.sourceType) {
+    return source.sourceType;
+  }
+  if (source.sourceTypes && source.sourceTypes.length > 0) {
+    return source.sourceTypes.join(", ");
+  }
+  return "";
+};
+
+const getKbDisplayName = (source: SourceInfo): string => {
+  if (source.kbLabel) {
+    return source.kbLabel;
+  }
+
+  const kbInfo = knowledgeBases.find((kb) => kb.id === source.kb);
+  return kbInfo?.name || source.kb;
+};
+
+const normalizeSourceText = (value?: string): string => (value || "").trim();
+
+const isGenericSourceTitle = (source: SourceInfo, title?: string): boolean => {
+  const normalized = normalizeSourceText(title).toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+
+  const kbDisplayName = getKbDisplayName(source).toLowerCase();
+  const genericTitles = new Set([
+    source.kb.toLowerCase(),
+    kbDisplayName,
+    "grounding documents",
+    "knowledge-base retrieval",
+  ]);
+
+  return genericTitles.has(normalized);
+};
+
+const formatSourceTitle = (source: SourceInfo): string => {
+  if (!isGenericSourceTitle(source, source.title)) {
+    return normalizeSourceText(source.title);
+  }
+
+  return (
+    normalizeSourceText(source.filepath) ||
+    normalizeSourceText(source.url) ||
+    normalizeSourceText(source.documentId) ||
+    normalizeSourceText(source.chunkId) ||
+    getKbDisplayName(source)
+  );
+};
+
+const shouldShowSourceKb = (source: SourceInfo): boolean => {
+  return formatSourceTitle(source).toLowerCase() !== getKbDisplayName(source).toLowerCase();
+};
+
+const formatSourceDetails = (source: SourceInfo): string[] => {
+  const details: string[] = [];
+
+  if (source.sourceLabel) {
+    details.push(`Source: ${source.sourceLabel}`);
+  } else if (source.sourceLabels && source.sourceLabels.length > 0) {
+    details.push(`Sources: ${source.sourceLabels.join(", ")}`);
+  } else if (source.knowledgeSource) {
+    details.push(`Source ID: ${source.knowledgeSource}`);
+  }
+
+  if (source.indexName) {
+    details.push(`Index: ${source.indexName}`);
+  } else if (source.indexNames && source.indexNames.length > 0) {
+    details.push(`Indexes: ${source.indexNames.join(", ")}`);
+  }
+
+  if (source.filepath) {
+    details.push(`Path: ${source.filepath}`);
+  }
+
+  if (source.url) {
+    details.push(`URL: ${source.url}`);
+  }
+
+  if (source.documentId && normalizeSourceText(source.documentId) !== formatSourceTitle(source)) {
+    details.push(`Document ID: ${source.documentId}`);
+  }
+
+  if (source.chunkId) {
+    details.push(`Chunk ID: ${source.chunkId}`);
+  }
+
+  if (source.category) {
+    details.push(`Category: ${source.category}`);
+  }
+
+  const sourceType = formatSourceType(source);
+  if (sourceType) {
+    details.push(`Type: ${sourceType}`);
+  }
+
+  if (source.fallback) {
+    details.push("Fallback source");
+  }
+
+  return details;
 };
 
 function App() {
@@ -189,6 +333,18 @@ function App() {
   const [selectedAgent, setSelectedAgent] = useState<AgentInfo | null>(null);
   const [selectedKB, setSelectedKB] = useState<KBInfo | null>(null);
   const [traceLogs, setTraceLogs] = useState<TraceLog[]>([]);
+  const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
+
+  const getSourceTileKey = (messageIndex: number, sourceIndex: number): string =>
+    `${messageIndex}:${sourceIndex}`;
+
+  const toggleSourceTile = (messageIndex: number, sourceIndex: number) => {
+    const tileKey = getSourceTileKey(messageIndex, sourceIndex);
+    setExpandedSources((prev) => ({
+      ...prev,
+      [tileKey]: !prev[tileKey],
+    }));
+  };
 
   const addLog = (type: TraceLog["type"], message: string) => {
     // Removed fractionalSecondDigits for broader TS lib compatibility
@@ -226,6 +382,7 @@ function App() {
     // Clear previous conversation and logs
     setMessages([]);
     setTraceLogs([]);
+    setExpandedSources({});
 
     const userMessage: Message = { role: "user", content: text };
     setMessages([userMessage]);
@@ -243,15 +400,21 @@ function App() {
         body: JSON.stringify({ message: text }),
       });
 
-      const data: unknown = await response.json();
+      const responseText = await response.text();
+      const data: unknown = parseJsonPayload(responseText);
 
       if (!response.ok) {
-        const errorMessage = getErrorMessage(data);
+        const errorMessage =
+          typeof data === "string"
+            ? data.trim() || getUnavailableBackendMessage()
+            : getErrorMessage(data) || getUnavailableBackendMessage();
         throw new Error(errorMessage);
       }
 
       if (!isChatSuccessResponse(data)) {
-        throw new Error("Backend returned an unexpected response shape.");
+        throw new Error(
+          data === null ? getUnavailableBackendMessage() : "Backend returned an unexpected response shape."
+        );
       }
 
       // Set workflow step based on agent
@@ -274,7 +437,7 @@ function App() {
       const sources = Array.isArray(data.sources) ? data.sources : [];
       if (sources && sources.length > 0) {
         const docNames = sources
-          .map((s: SourceInfo) => s.title || s.filepath || "document")
+          .map((s: SourceInfo) => formatSourceTitle(s))
           .join(", ");
         addLog("response", `Retrieved from ${kbMap[agentType]}: ${docNames}`);
       } else {
@@ -293,13 +456,15 @@ function App() {
       setTimeout(() => setWorkflowStep("complete"), 500);
     } catch (error) {
       console.error("Error:", error);
+      const fallbackMessage =
+        error instanceof TypeError ? getUnavailableBackendMessage() : "Sorry, there was an error processing your request.";
       addLog(
         "response",
         error instanceof Error ? `Request failed: ${error.message}` : "Request failed."
       );
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: "Sorry, there was an error processing your request." },
+        { role: "assistant", content: error instanceof Error ? error.message || fallbackMessage : fallbackMessage },
       ]);
     } finally {
       setIsLoading(false);
@@ -593,12 +758,45 @@ function App() {
                     <span className="source-label">Sources:</span>
                     <div className="source-list">
                       {msg.sources && msg.sources.length > 0 ? (
-                        msg.sources.map((src, idx) => (
-                          <span key={idx} className="source-doc">
-                            <span className="source-doc-title">{src.title || src.filepath || "Document"}</span>
-                            <span className="source-doc-kb">({src.kb})</span>
-                          </span>
-                        ))
+                        msg.sources.map((src, idx) => {
+                          const isExpanded = expandedSources[getSourceTileKey(i, idx)] ?? false;
+
+                          return (
+                          <div key={idx} className={`source-doc ${isExpanded ? "expanded" : "collapsed"}`}>
+                            <div className="source-doc-title-row">
+                              <div className="source-doc-title-block">
+                                <span className="source-doc-title">{formatSourceTitle(src)}</span>
+                                {shouldShowSourceKb(src) && <span className="source-doc-kb">{getKbDisplayName(src)}</span>}
+                              </div>
+                              <button
+                                type="button"
+                                className="source-doc-toggle"
+                                onClick={() => toggleSourceTile(i, idx)}
+                              >
+                                {isExpanded ? "Hide details" : "Show details"}
+                              </button>
+                            </div>
+                            {!isExpanded && (
+                              <div className="source-doc-preview">
+                                {[src.sourceLabel && `Source: ${src.sourceLabel}`, src.indexName && `Index: ${src.indexName}`]
+                                  .filter(Boolean)
+                                  .join(" • ")}
+                              </div>
+                            )}
+                            {isExpanded && (
+                              <>
+                                {src.sourceSummary && <div className="source-doc-summary">{src.sourceSummary}</div>}
+                                {src.snippet && <div className="source-doc-snippet">{src.snippet}</div>}
+                                <div className="source-doc-meta">
+                                  {formatSourceDetails(src).map((detail) => (
+                                    <span key={detail} className="source-doc-detail">{detail}</span>
+                                  ))}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                        })
                       ) : (
                         <span className="source-name">
                           {msg.agent.replace("-agent", "") === "hr"
